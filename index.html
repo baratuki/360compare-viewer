@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>360 Compare Viewer</title>
 <style>
   html, body { margin: 0; height: 100%; background: #111; overflow: hidden;
@@ -38,6 +40,16 @@
     transition: opacity .25s; pointer-events: none; width: max-content; max-width: 90vw;
     box-sizing: border-box; text-align: center; }
   #toast.on { opacity: 1; transition: none; }
+  #fs { position: fixed; top: 10px; right: 10px; padding: 6px 14px; font-family: inherit; font-size: 13px;
+    border-radius: 6px; color: #eee; border: 1px solid rgba(255,255,255,.3); background: rgba(0,0,0,.6); cursor: pointer; }
+  #fs:hover { background: rgba(60,60,60,.85); }
+  #note { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); width: max-content; max-width: 86vw;
+    box-sizing: border-box; padding: 18px 20px; background: rgba(20,20,20,.95); border: 1px solid #666;
+    border-radius: 10px; text-align: center; line-height: 1.7; -webkit-user-select: text; user-select: text; }
+  #note .big { font-size: 15px; font-weight: 700; margin-bottom: 8px; text-wrap: balance; }
+  #note .small { font-size: 13px; color: #bbb; text-align: left; max-width: 30em; }
+  #note button { margin-top: 14px; min-width: 96px; min-height: 40px; font-family: inherit; font-size: 14px;
+    border-radius: 6px; border: 1px solid #666; background: #2a2a2a; color: #eee; cursor: pointer; touch-action: manipulation; }
   /* ---------- タッチ端末用 ---------- */
   #bar { position: fixed; left: 0; right: 0; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; pointer-events: none;
@@ -69,8 +81,9 @@
 <div id="hud" class="hidden"></div>
 <div id="help">
   <kbd>ドラッグ</kbd> 見回す　<kbd>ホイール</kbd> ズーム　<kbd>P</kbd> 投影方式の切替　<kbd>Space</kbd> 画像A/Bの切替（<kbd>1</kbd> <kbd>2</kbd> で直接選択）<br>
-  <kbd>R</kbd> 視点リセット　<kbd>F</kbd> 全画面　<kbd>H</kbd> 表示を隠す
+  <kbd>R</kbd> 視点リセット　<kbd>F</kbd> 全画面／元に戻す　<kbd>H</kbd> 表示を隠す
 </div>
+<button id="fs" class="mouse">全画面</button>
 <div id="bar" class="touch hidden">
   <button id="bSwap">A/B切替</button>
   <button id="bProj">投影</button>
@@ -80,6 +93,12 @@
   <button id="bHide">隠す</button>
 </div>
 <div id="drop"><div id="dz0"></div><div id="dz1"></div></div>
+<div id="note" class="hidden">
+  <div class="big">この環境では全画面に切り替えられません</div>
+  <div class="small">・iPhoneの場合：共有メニューの「ホーム画面に追加」で追加したアイコンから開くと、ブラウザの枠なしで表示できます。<br>
+    ・プレビュー画面の中で開いている場合：このページをブラウザで直接開いてください。</div>
+  <button id="noteClose">閉じる</button>
+</div>
 <div id="toast"></div>
 <input id="file" type="file" accept="image/*" multiple class="hidden">
 
@@ -311,13 +330,31 @@ let hudHidden = false, lost = false;
 function resetView() {
   view.yaw = 0; view.pitch = 0; view.fov = PROJ[view.proj].def; toast('視点リセット'); requestDraw();
 }
-const toggleFullscreen = () =>
-  document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+const root = document.documentElement;
+const reqFs = root.requestFullscreen || root.webkitRequestFullscreen;
+const exitFs = document.exitFullscreen || document.webkitExitFullscreen;
+const fsOK = !!reqFs && (document.fullscreenEnabled ?? document.webkitFullscreenEnabled) !== false;
+const fsNow = () => document.fullscreenElement || document.webkitFullscreenElement;
+const showNote = () => $('note').classList.remove('hidden');
+function toggleFullscreen() {
+  if (fsNow()) { exitFs.call(document); return; }
+  if (!fsOK) { showNote(); return; }
+  try { const r = reqFs.call(root); if (r && r.catch) r.catch(showNote); } catch (_) { showNote(); }
+}
+function onFsChange() {
+  const on = !!fsNow();
+  $('fs').textContent = $('bFull').textContent = on ? '元に戻す' : '全画面';
+  toast(on ? '全画面' : '全画面を解除');
+  requestDraw();
+}
+document.addEventListener('fullscreenchange', onFsChange);
+document.addEventListener('webkitfullscreenchange', onFsChange);
 function toggleHud() {
   hudHidden = !hudHidden;
   help.classList.toggle('hidden', hudHidden);
   hud.classList.toggle('hidden', hudHidden || !(slots[0] || slots[1]));
   bar.classList.toggle('min', hudHidden);
+  $('fs').classList.toggle('hidden', hudHidden);
   $('bHide').textContent = hudHidden ? '表示' : '隠す';
 }
 
@@ -385,11 +422,12 @@ window.addEventListener('keydown', e => {
 const ACT = { bSwap: () => switchImage(), bProj: () => switchProj(1), bReset: resetView,
   bAdd: () => fileInput.click(), bFull: toggleFullscreen, bHide: toggleHud };
 for (const id in ACT) $(id).addEventListener('click', e => { ACT[id](); e.currentTarget.blur(); });
-if (!document.fullscreenEnabled) $('bFull').classList.add('hidden');   // iPhoneなど非対応の端末
+$('fs').addEventListener('click', e => { toggleFullscreen(); e.currentTarget.blur(); });
+$('noteClose').addEventListener('click', () => $('note').classList.add('hidden'));
 
 canvas.addEventListener('webglcontextlost', e => {
   e.preventDefault(); lost = true;
-  hud.classList.add('hidden'); bar.classList.add('hidden'); help.classList.add('hidden');
+  hud.classList.add('hidden'); bar.classList.add('hidden'); help.classList.add('hidden'); $('fs').classList.add('hidden');
   empty.innerHTML = '<div class="big">表示が停止しました</div>' +
     '<div class="small">ブラウザ側で描画が止められました。再読み込みして、画像を選び直してください</div>' +
     '<button id="reload">再読み込み</button>';
