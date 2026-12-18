@@ -2,17 +2,20 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>360 Compare Viewer</title>
 <style>
   html, body { margin: 0; height: 100%; background: #111; overflow: hidden;
-    font-family: "Segoe UI", "Yu Gothic UI", "Hiragino Sans", Meiryo, sans-serif; color: #eee; }
+    font-family: "Segoe UI", "Yu Gothic UI", "Hiragino Sans", Meiryo, sans-serif; color: #eee;
+    overscroll-behavior: none; -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
   canvas.dragging { cursor: grabbing; }
-  #hud { position: fixed; top: 10px; left: 10px; padding: 8px 12px; background: rgba(0,0,0,.6);
+  #hud { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: calc(10px + env(safe-area-inset-left, 0px)); padding: 8px 12px; background: rgba(0,0,0,.6);
     border-radius: 6px; font-size: 13px; line-height: 1.6; pointer-events: none; max-width: 70vw; }
   #hud .slot { display: inline-block; min-width: 1.4em; text-align: center; font-weight: 700;
     border-radius: 4px; padding: 0 6px; margin-right: 6px; color: #111; }
+  #hud .a { background: #ffb347; } #hud .b { background: #6ec6ff; }
   #hud .dim { color: #aaa; } #hud .warn { color: #ffd24d; }
   #hud .name { word-break: break-all; }
   #help { position: fixed; bottom: 10px; left: 10px; padding: 8px 12px; background: rgba(0,0,0,.6);
@@ -26,30 +29,57 @@
   #empty button:hover { background: #3a3a3a; }
   #drop { position: fixed; inset: 0; display: none; pointer-events: none; }
   #drop.on { display: flex; }
-  #drop div { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 18px; text-align: center; padding: 8px;
+  #drop div { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 22px;
     font-weight: 700; border: 3px dashed rgba(255,255,255,.35); margin: 12px; border-radius: 12px;
     background: rgba(0,0,0,.45); }
   #drop div.hot { border-color: #fff; background: rgba(255,255,255,.14); }
   #toast { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); padding: 12px 26px;
     background: rgba(0,0,0,.7); border-radius: 8px; font-size: 22px; font-weight: 700; opacity: 0;
-    transition: opacity .25s; pointer-events: none; white-space: nowrap; }
+    transition: opacity .25s; pointer-events: none; width: max-content; max-width: 90vw;
+    box-sizing: border-box; text-align: center; }
   #toast.on { opacity: 1; transition: none; }
+  /* ---------- タッチ端末用 ---------- */
+  #bar { position: fixed; left: 0; right: 0; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; pointer-events: none;
+    padding: 0 calc(8px + env(safe-area-inset-right, 0px)) 0 calc(8px + env(safe-area-inset-left, 0px)); }
+  #bar button { pointer-events: auto; touch-action: manipulation; min-width: 44px; min-height: 44px;
+    padding: 0 12px; font-family: inherit; font-size: 13px; border-radius: 8px; color: #eee;
+    border: 1px solid rgba(255,255,255,.3); background: rgba(0,0,0,.6); }
+  #bar button:active { background: rgba(255,255,255,.25); }
+  #bar.min { justify-content: flex-end; }
+  #bar.min button:not(#bHide) { display: none; }
+  @media (pointer: coarse) {
+    #help, .mouse { display: none !important; }
+    #hud { font-size: 12px; max-width: calc(100vw - 44px); }
+    #empty { padding: 0 16px; }
+    #empty button { min-height: 44px; font-size: 16px; touch-action: manipulation; }
+  }
+  @media not all and (pointer: coarse) { .touch { display: none !important; } }
   .hidden { display: none !important; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <div id="empty">
-  <div class="big">360度画像をここにドロップ</div>
-  <div class="small">最大5枚まで。1枚ずつでも複数同時でもOK（エクイレクタングラー形式 / JPEG・PNG・WebP など）</div>
+  <div class="big"><span class="mouse">360度画像をここにドロップ</span><span class="touch">360度画像を選んでください</span></div>
+  <div class="small">1枚でも2枚同時でもOK（エクイレクタングラー形式 / JPEG・PNG・WebP など）</div>
   <button id="pick">ファイルを選択</button>
+  <div class="small touch">1本指でドラッグ：見回す　2本指でピンチ：ズーム</div>
 </div>
 <div id="hud" class="hidden"></div>
 <div id="help">
-  <kbd>ドラッグ</kbd> 見回す　<kbd>ホイール</kbd> ズーム　<kbd>P</kbd> 投影方式の切替　<kbd>Space</kbd> 次の画像（<kbd>Shift+Space</kbd> 前の画像 / <kbd>1</kbd>～<kbd>5</kbd> 直接選択）<br>
-  <kbd>ドロップ</kbd> または <kbd>O</kbd> 画像を追加　<kbd>Delete</kbd> 表示中の画像を外す　<kbd>R</kbd> 視点リセット　<kbd>F</kbd> 全画面　<kbd>H</kbd> 表示を隠す
+  <kbd>ドラッグ</kbd> 見回す　<kbd>ホイール</kbd> ズーム　<kbd>P</kbd> 投影方式の切替　<kbd>Space</kbd> 画像A/Bの切替（<kbd>1</kbd> <kbd>2</kbd> で直接選択）<br>
+  <kbd>R</kbd> 視点リセット　<kbd>F</kbd> 全画面　<kbd>H</kbd> 表示を隠す
 </div>
-<div id="drop"></div>
+<div id="bar" class="touch hidden">
+  <button id="bSwap">A/B切替</button>
+  <button id="bProj">投影</button>
+  <button id="bReset">リセット</button>
+  <button id="bAdd">画像を追加</button>
+  <button id="bFull">全画面</button>
+  <button id="bHide">隠す</button>
+</div>
+<div id="drop"><div id="dz0"></div><div id="dz1"></div></div>
 <div id="toast"></div>
 <input id="file" type="file" accept="image/*" multiple class="hidden">
 
@@ -58,7 +88,8 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const canvas = $('c'), hud = $('hud'), help = $('help'), empty = $('empty');
-const drop = $('drop'), toastEl = $('toast'), fileInput = $('file');
+const bar = $('bar');
+const drop = $('drop'), dz = [$('dz0'), $('dz1')], toastEl = $('toast'), fileInput = $('file');
 
 const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
 if (!gl) {
@@ -137,13 +168,8 @@ const PROJ = [
   { name: 'ステレオグラフィック',   min: 2, max: 330, def: 150 },
   { name: 'エクイレクタングラー',   min: 2, max: 180, def: 180 },
 ];
-const MAX = 5;
-const LABEL = ['A', 'B', 'C', 'D', 'E'];
-const COLOR = ['#ffb347', '#6ec6ff', '#8fe38f', '#f59ad1', '#d9c8ff'];
-const slots = new Array(MAX).fill(null);   // { tex, name, w, h, texW, texH }
-const loaded = () => slots.some(Boolean);
-const count = () => slots.filter(Boolean).length;
-const dz = Array.from({ length: MAX }, () => drop.appendChild(document.createElement('div')));
+const LABEL = ['A', 'B'];
+const slots = [null, null];           // { tex, name, w, h, texW, texH }
 const view = { yaw: 0, pitch: 0, fov: 90, proj: 0, cur: 0 };
 const RAD = Math.PI / 180;
 let dirty = true;
@@ -159,6 +185,7 @@ function resize() {
 }
 function draw() {
   dirty = false;
+  if (lost) return;
   resize();
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(0.067, 0.067, 0.067, 1);
@@ -178,21 +205,24 @@ function draw() {
   updateHud();
 }
 function updateHud() {
-  const any = loaded();
-  empty.classList.toggle('hidden', any);
+  const any = slots[0] || slots[1];
+  empty.classList.toggle('hidden', !!any);
+  bar.classList.toggle('hidden', !any);
+  $('bAdd').textContent = slots[0] && slots[1] ? `${LABEL[view.cur]}を差替` : '画像を追加';
   if (!any) { hud.classList.add('hidden'); return; }
   if (!hudHidden) hud.classList.remove('hidden');
   let html = '';
-  for (let i = 0; i < MAX; i++) {
+  for (let i = 0; i < 2; i++) {
     const s = slots[i], on = i === view.cur;
-    if (!s) continue;
-    html += `<div class="${on ? '' : 'dim'}"><span class="slot" style="background:${COLOR[i]}">${LABEL[i]}</span>`;
-    html += `<span class="name">${esc(s.name)}</span> <span class="dim">${s.w}×${s.h}</span>`;
-    if (s.texW !== s.w) html += ` <span class="warn">※${s.texW}×${s.texH}に縮小表示</span>`;
-    if (Math.abs(s.w / s.h - 2) > 0.02) html += ` <span class="warn">※縦横比が2:1ではありません</span>`;
+    html += `<div class="${on ? '' : 'dim'}"><span class="slot ${i ? 'b' : 'a'}">${LABEL[i]}</span>`;
+    if (s) {
+      html += `<span class="name">${esc(s.name)}</span> <span class="dim">${s.w}×${s.h}</span>`;
+      if (s.texW !== s.w) html += ` <span class="warn">※${s.texW}×${s.texH}に縮小表示</span>`;
+      if (Math.abs(s.w / s.h - 2) > 0.02) html += ` <span class="warn">※縦横比が2:1ではありません</span>`;
+    } else html += `<span class="dim">（未読み込み）</span>`;
     html += (on ? ' ◀ 表示中' : '') + '</div>';
   }
-  html += `<div class="dim">${count()} / ${MAX} 枚　投影: ${PROJ[view.proj].name}　FOV: ${view.fov.toFixed(1)}°　` +
+  html += `<div class="dim">投影: ${PROJ[view.proj].name}　FOV: ${view.fov.toFixed(1)}°　` +
           `向き: ${(((view.yaw % 360) + 540) % 360 - 180).toFixed(1)}° / ${view.pitch.toFixed(1)}°</div>`;
   hud.innerHTML = html;
 }
@@ -216,7 +246,7 @@ function loadImage(file) {
 }
 async function setSlot(i, file) {
   let img;
-  try { img = await loadImage(file); } catch (e) { toast(e.message); return false; }
+  try { img = await loadImage(file); } catch (e) { toast(e.message); return; }
   const w = img.naturalWidth, h = img.naturalHeight;
   let src = img, tw = w, th = h;
   if (w > MAX_TEX || h > MAX_TEX) {                   // GPUの上限を超える場合のみ縮小
@@ -243,51 +273,27 @@ async function setSlot(i, file) {
     Math.min(16, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
   slots[i] = { tex, name: file.name, w, h, texW: tw, texH: th };
   requestDraw();
-  return true;
 }
-// 空いている枠（A→E）から順に埋める。満杯のときは1枚だけなら target の枠（未指定なら表示中）を置き換える
-async function addFiles(fileList, target) {
-  const files = [...fileList]
-    .filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|webp|bmp|gif|avif)$/i.test(f.name))
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+// 空いている枠から埋める。両方埋まっていれば side（0=左/A, 1=右/B）の枠を置き換える
+async function addFiles(fileList, side) {
+  const files = [...fileList].filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|webp|bmp|gif|avif)$/i.test(f.name));
   if (!files.length) { toast('画像ファイルではありません'); return; }
-  let first = -1, skipped = 0;
-  for (const f of files) {
-    let i = slots.indexOf(null);
-    if (i < 0) {
-      if (files.length === 1) i = target ?? view.cur;
-      else { skipped++; continue; }
-    }
-    if (await setSlot(i, f) && first < 0) first = i;
+  if (files.length >= 2) {
+    await setSlot(0, files[0]); await setSlot(1, files[1]);
+    view.cur = 0;
+  } else {
+    const i = !slots[0] ? 0 : !slots[1] ? 1 : (side ?? view.cur);
+    await setSlot(i, files[0]);
+    view.cur = i;
   }
-  if (first >= 0) view.cur = first;
-  if (skipped) toast(`最大${MAX}枚までです（${skipped}枚は読み込みませんでした）`);
   requestDraw();
 }
 
 /* ---------- 操作 ---------- */
 function switchImage(i) {
+  if (i === undefined) i = 1 - view.cur;
   if (!slots[i]) { toast(`画像${LABEL[i]}は未読み込みです`); return; }
   view.cur = i; toast(`画像 ${LABEL[i]}`); requestDraw();
-}
-function cycleImage(step) {
-  for (let k = 1; k < MAX; k++) {
-    const i = (view.cur + step * k + MAX * k) % MAX;
-    if (slots[i]) return switchImage(i);
-  }
-  toast('切り替える画像がありません');
-}
-function removeCurrent() {
-  const s = slots[view.cur];
-  if (!s) return;
-  gl.deleteTexture(s.tex);
-  slots[view.cur] = null;
-  toast(`画像 ${LABEL[view.cur]} を外しました`);
-  for (let k = 1; k < MAX; k++) {
-    const i = (view.cur + k) % MAX;
-    if (slots[i]) { view.cur = i; break; }
-  }
-  requestDraw();
 }
 function switchProj(step) {
   view.proj = (view.proj + step + PROJ.length) % PROJ.length;
@@ -301,39 +307,69 @@ function zoom(factor) {
 function rotate(dYaw, dPitch) {
   view.yaw += dYaw; view.pitch = clamp(view.pitch + dPitch, -90, 90); requestDraw();
 }
-let hudHidden = false;
+let hudHidden = false, lost = false;
+function resetView() {
+  view.yaw = 0; view.pitch = 0; view.fov = PROJ[view.proj].def; toast('視点リセット'); requestDraw();
+}
+const toggleFullscreen = () =>
+  document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+function toggleHud() {
+  hudHidden = !hudHidden;
+  help.classList.toggle('hidden', hudHidden);
+  hud.classList.toggle('hidden', hudHidden || !(slots[0] || slots[1]));
+  bar.classList.toggle('min', hudHidden);
+  $('bHide').textContent = hudHidden ? '表示' : '隠す';
+}
 
-let drag = null;
+// 1本指（マウス）= 見回す / 2本指 = ピンチでズーム＋中点の移動で見回す
+const pts = new Map();
+let pinch = null;
+const pinchInfo = () => {
+  const [a, b] = [...pts.values()];
+  return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+};
 canvas.addEventListener('pointerdown', e => {
-  if (e.button !== 0) return;
-  drag = { x: e.clientX, y: e.clientY };
-  canvas.setPointerCapture(e.pointerId); canvas.classList.add('dragging');
+  if (e.button !== 0 || pts.size >= 2) return;
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  canvas.classList.add('dragging');
+  pinch = pts.size === 2 ? pinchInfo() : null;
 });
 canvas.addEventListener('pointermove', e => {
-  if (!drag) return;
-  const k = Math.min(view.fov, 180) / canvas.clientHeight;   // 画像がマウスに付いてくる速さ
-  rotate(-(e.clientX - drag.x) * k, (e.clientY - drag.y) * k);
-  drag.x = e.clientX; drag.y = e.clientY;
+  const p = pts.get(e.pointerId);
+  if (!p) return;
+  const k = Math.min(view.fov, 180) / canvas.clientHeight;   // 画像が指・マウスに付いてくる速さ
+  if (pts.size === 1) {
+    rotate(-(e.clientX - p.x) * k, (e.clientY - p.y) * k);
+    p.x = e.clientX; p.y = e.clientY;
+  } else {
+    p.x = e.clientX; p.y = e.clientY;
+    const n = pinchInfo();
+    if (pinch && pinch.d > 8 && n.d > 8) zoom(pinch.d / n.d);
+    if (pinch) rotate(-(n.x - pinch.x) * k, (n.y - pinch.y) * k);
+    pinch = n;
+  }
 });
-const endDrag = () => { drag = null; canvas.classList.remove('dragging'); };
+const endDrag = e => {
+  pts.delete(e.pointerId); pinch = null;
+  if (!pts.size) canvas.classList.remove('dragging');
+};
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
+document.addEventListener('gesturestart', e => e.preventDefault());   // iOSのページ拡大を抑止
 canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
 
 window.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const step = Math.min(view.fov, 180) / 20;
-  const num = /^(?:Digit|Numpad)([1-5])$/.exec(e.code);
-  if (num) { switchImage(+num[1] - 1); e.preventDefault(); return; }
   switch (e.code) {
     case 'KeyP': switchProj(e.shiftKey ? -1 : 1); break;
-    case 'Space': case 'Tab': cycleImage(e.shiftKey ? -1 : 1); break;
-    case 'Delete': removeCurrent(); break;
-    case 'KeyO': fileInput.click(); break;
-    case 'KeyR': view.yaw = 0; view.pitch = 0; view.fov = PROJ[view.proj].def; toast('視点リセット'); requestDraw(); break;
-    case 'KeyF': document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); break;
-    case 'KeyH': hudHidden = !hudHidden; help.classList.toggle('hidden', hudHidden);
-                 hud.classList.toggle('hidden', hudHidden || !loaded()); break;
+    case 'Space': case 'Tab': switchImage(); break;
+    case 'Digit1': case 'Numpad1': switchImage(0); break;
+    case 'Digit2': case 'Numpad2': switchImage(1); break;
+    case 'KeyR': resetView(); break;
+    case 'KeyF': toggleFullscreen(); break;
+    case 'KeyH': toggleHud(); break;
     case 'ArrowLeft': rotate(-step, 0); break;
     case 'ArrowRight': rotate(step, 0); break;
     case 'ArrowUp': rotate(0, step); break;
@@ -345,22 +381,37 @@ window.addEventListener('keydown', e => {
   e.preventDefault();
 });
 
+/* ---------- 画面上のボタン（タッチ端末） ---------- */
+const ACT = { bSwap: () => switchImage(), bProj: () => switchProj(1), bReset: resetView,
+  bAdd: () => fileInput.click(), bFull: toggleFullscreen, bHide: toggleHud };
+for (const id in ACT) $(id).addEventListener('click', e => { ACT[id](); e.currentTarget.blur(); });
+if (!document.fullscreenEnabled) $('bFull').classList.add('hidden');   // iPhoneなど非対応の端末
+
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault(); lost = true;
+  hud.classList.add('hidden'); bar.classList.add('hidden'); help.classList.add('hidden');
+  empty.innerHTML = '<div class="big">表示が停止しました</div>' +
+    '<div class="small">ブラウザ側で描画が止められました。再読み込みして、画像を選び直してください</div>' +
+    '<button id="reload">再読み込み</button>';
+  empty.classList.remove('hidden');
+  $('reload').addEventListener('click', () => location.reload());
+});
+
 /* ---------- ドラッグ＆ドロップ ---------- */
-const full = () => count() === MAX;
-const zoneOf = e => clamp(Math.floor(e.clientX / window.innerWidth * MAX), 0, MAX - 1);
+const bothFilled = () => slots[0] && slots[1];
+const sideOf = e => (e.clientX < window.innerWidth / 2 ? 0 : 1);
 let dragDepth = 0;
 function showDrop(e) {
   drop.classList.add('on');
-  if (full()) {                                       // 満杯：ドロップした位置の枠を置き換える
-    const z = zoneOf(e);
-    dz.forEach((d, i) => {
-      d.classList.remove('hidden');
-      d.textContent = `${LABEL[i]} を置き換え`;
-      d.classList.toggle('hot', i === z);
-    });
-  } else {                                            // 空きあり：空いている枠に追加
-    dz.forEach((d, i) => d.classList.toggle('hidden', i > 0));
-    dz[0].textContent = `ドロップして追加（画像${LABEL[slots.indexOf(null)]}から / あと${MAX - count()}枚）`;
+  if (bothFilled()) {
+    dz[1].classList.remove('hidden');
+    dz[0].textContent = 'ここにドロップ → 画像Aを置き換え';
+    dz[1].textContent = 'ここにドロップ → 画像Bを置き換え';
+    const s = sideOf(e);
+    dz[0].classList.toggle('hot', s === 0); dz[1].classList.toggle('hot', s === 1);
+  } else {
+    dz[1].classList.add('hidden');
+    dz[0].textContent = `ドロップして画像${!slots[0] ? 'A' : 'B'}として表示（2枚同時ならA・B）`;
     dz[0].classList.add('hot');
   }
 }
@@ -370,7 +421,7 @@ window.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dr
 window.addEventListener('dragleave', e => { e.preventDefault(); if (--dragDepth <= 0) hideDrop(); });
 window.addEventListener('drop', e => {
   e.preventDefault();
-  const side = full() ? zoneOf(e) : null;
+  const side = sideOf(e);
   hideDrop();
   if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files, side);
 });
